@@ -307,13 +307,36 @@ class MainActivity : Activity() {
                         }
                         out.toString()
                     }
-                    val tags=Regex("<meta\\b[^>]*>",RegexOption.IGNORE_CASE).findAll(html)
+                    val candidates=linkedSetOf<String>()
+                    fun addCandidate(raw:String?) {
+                        if(raw.isNullOrBlank()) return
+                        val decoded=raw.replace("&amp;","&").replace("&#38;","&").replace("\\/","/").replace("\\u0026","&")
+                        val candidate=runCatching{java.net.URI(current).resolve(decoded).toString()}.getOrNull() ?: return
+                        if(LinkRules.allowed(candidate)) candidates.add(candidate)
+                    }
+                    val tags=Regex("<(?:meta|video|source)\\b[^>]*>",RegexOption.IGNORE_CASE).findAll(html)
                     for(tag in tags){
-                        val attrs=Regex("""([\\w:-]+)\\s*=\\s*["']([^"']*)["']""").findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-                        val property=attrs["property"] ?: attrs["name"]
-                        if(property !in setOf("og:video","og:video:url","og:video:secure_url")) continue
-                        val candidate=attrs["content"]?.replace("&amp;","&") ?: continue
-                        if(LinkRules.allowed(candidate)) return candidate
+                        val attrs=Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""").findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                        val property=(attrs["property"] ?: attrs["name"]).orEmpty().lowercase()
+                        if(property in setOf("og:video","og:video:url","og:video:secure_url","twitter:player:stream")) addCandidate(attrs["content"])
+                        if(tag.value.startsWith("<video",true)||tag.value.startsWith("<source",true)) addCandidate(attrs["src"])
+                    }
+                    val normalized=html.replace("\\/","/").replace("\\u0026","&")
+                    for(match in Regex("""["'](?:contentUrl|videoUrl|video_url|mp4Url)["']\s*:\s*["']([^"']+)["']""",RegexOption.IGNORE_CASE).findAll(normalized).take(30)){
+                        addCandidate(match.groupValues[1])
+                    }
+                    for(candidate in candidates.take(12)){
+                        val valid=runCatching{
+                            val probe=java.net.URL(candidate).openConnection() as java.net.HttpURLConnection
+                            try {
+                                probe.instanceFollowRedirects=false
+                                probe.connectTimeout=5000
+                                probe.readTimeout=5000
+                                probe.setRequestProperty("Range","bytes=0-31")
+                                probe.responseCode in 200..299 && probe.contentType.orEmpty().substringBefore(';').trim().equals("video/mp4",true)
+                            } finally { probe.disconnect() }
+                        }.getOrDefault(false)
+                        if(valid) return candidate
                     }
                     return null
                 }
