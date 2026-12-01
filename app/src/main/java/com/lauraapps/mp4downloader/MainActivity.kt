@@ -184,7 +184,7 @@ class MainActivity : Activity() {
                 else {suggested=null;suggestion.visibility=View.GONE}
             }
         })
-        card.addView(label(t("Only save videos you own or have permission to download.","Guarda únicamente videos propios o autorizados.","Salve apenas vídeos próprios ou autorizados."),13f))
+        card.addView(label(t("Copy the video link, paste it here and start downloading.","Copia el enlace del video, pégalo aquí y comienza la descarga.","Copie o link do vídeo, cole aqui e inicie o download."),13f))
         wifi=CheckBox(this).apply{
             text=t("Wi-Fi only","Solo Wi-Fi","Somente Wi-Fi")
             isChecked=prefs.getBoolean("wifi",false)
