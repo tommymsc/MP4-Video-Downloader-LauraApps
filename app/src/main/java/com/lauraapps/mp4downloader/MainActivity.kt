@@ -248,25 +248,25 @@ class MainActivity : Activity() {
             .setPositiveButton(android.R.string.ok,null).show()
     }
     private fun confirmDownload(){
-        val value=LinkRules.recognize(link.text.toString()) ?: link.text.toString().trim()
+        val value=sharedUrl(link.text.toString()) ?: link.text.toString().trim()
         val uri=Uri.parse(value)
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(link.windowToken,0)
         link.clearFocus()
         val platform=LinkRules.platform(value)
-        if(!LinkRules.allowed(value) && platform==null){
+        if(!safeWebUrl(value)){
             toast(t("Paste a valid HTTPS video link.","Pega un enlace de video HTTPS válido.","Cole um link de vídeo HTTPS válido."));return
         }
         switchPage(0)
         resultCard.removeAllViews()
         resultCard.visibility=View.VISIBLE
         resultCard.addView(label("✓  "+(platform?:uri.host.orEmpty()),18f,blue).apply{setTypeface(null,Typeface.BOLD)})
-        if(!LinkRules.allowed(value)){
+        run {
             resultCard.addView(label(t("Finding video…","Buscando video…","Buscando vídeo…"),18f,ink))
             resultCard.addView(ProgressBar(this))
             Thread {
                 val media=runCatching { resolvePublicVideo(value) }.getOrNull()
                 runOnUiThread {
-                    if(isFinishing || isDestroyed || LinkRules.recognize(link.text.toString())!=value) return@runOnUiThread
+                    if(isFinishing || isDestroyed || sharedUrl(link.text.toString())!=value) return@runOnUiThread
                     resultCard.removeAllViews()
                     if(media!=null) enqueue(Uri.parse(media))
                     else {
@@ -274,15 +274,26 @@ class MainActivity : Activity() {
                     }
                 }
             }.start()
-        }else{
-            enqueue(uri)
         }
         resultCard.post{resultCard.requestRectangleOnScreen(android.graphics.Rect(0,0,resultCard.width,resultCard.height),false)}
+    }
+    private fun safeWebUrl(value:String):Boolean=runCatching {
+        val u=java.net.URI(value)
+        val host=u.host?.lowercase()?.trimEnd('.') ?: return false
+        u.scheme.equals("https",true) && u.userInfo==null && (u.port==-1||u.port==443) &&
+            host.contains('.') && !host.endsWith(".local") &&
+            listOf("youtube.com","youtu.be","googlevideo.com","youtube-nocookie.com","youtube.googleapis.com").none{host==it||host.endsWith("."+it)}
+    }.getOrDefault(false)
+    private fun sharedUrl(text:String):String? {
+        val value=text.trim().take(32768)
+        if(safeWebUrl(value)) return value
+        return Regex("""https://[^\s<>"']+""",RegexOption.IGNORE_CASE).findAll(value).take(50)
+            .map{it.value.trimEnd('.',',',';',')',']','}')}.firstOrNull{safeWebUrl(it)}
     }
     private fun resolvePublicVideo(value:String):String? {
         var current=value
         repeat(6) {
-            if(LinkRules.platform(current)==null && !LinkRules.allowed(current)) return null
+            if(!safeWebUrl(current)) return null
             val connection=java.net.URL(current).openConnection() as java.net.HttpURLConnection
             try {
                 connection.instanceFollowRedirects=false
@@ -295,7 +306,7 @@ class MainActivity : Activity() {
                     current=java.net.URI(current).resolve(location).toString()
                 } else {
                     if(status !in 200..299) return null
-                    if(connection.contentType.orEmpty().startsWith("video/mp4",true) && LinkRules.allowed(current)) return current
+                    if(connection.contentType.orEmpty().startsWith("video/mp4",true) && safeWebUrl(current)) return current
                     if(!connection.contentType.orEmpty().contains("text/html",true)) return null
                     val html=connection.inputStream.bufferedReader().use { reader ->
                         val buffer=CharArray(262144)
@@ -312,7 +323,7 @@ class MainActivity : Activity() {
                         if(raw.isNullOrBlank()) return
                         val decoded=raw.replace("&amp;","&").replace("&#38;","&").replace("\\/","/").replace("\\u0026","&")
                         val candidate=runCatching{java.net.URI(current).resolve(decoded).toString()}.getOrNull() ?: return
-                        if(LinkRules.allowed(candidate)) candidates.add(candidate)
+                        if(safeWebUrl(candidate)) candidates.add(candidate)
                     }
                     val tags=Regex("<(?:meta|video|source)\\b[^>]*>",RegexOption.IGNORE_CASE).findAll(html)
                     for(tag in tags){
