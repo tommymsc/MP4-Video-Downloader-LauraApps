@@ -9,8 +9,8 @@ android {
         applicationId = "com.lauraapps.mp4downloader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.2"
+        versionCode = 7
+        versionName = "1.2.3"
     }
     buildTypes {
         release {

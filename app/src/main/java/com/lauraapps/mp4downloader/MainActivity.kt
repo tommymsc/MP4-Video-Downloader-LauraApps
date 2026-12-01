@@ -96,6 +96,7 @@ class MainActivity : Activity() {
     private val speeds = mutableMapOf<Long,Long>()
     private val prefs get() = getSharedPreferences("options",MODE_PRIVATE)
     private var currentPlayer: Dialog? = null
+    private var activeVideo: VideoView? = null
     private val openVideo = 71
     private var exportId: Long? = null
     private val exportVideo = 72
@@ -105,7 +106,7 @@ class MainActivity : Activity() {
         override fun run() { refresh(); handler.postDelayed(this, 1200) }
     }
     override fun onStart() { super.onStart(); lastSnapshot = ""; handler.post(ticker) }
-    override fun onStop() { handler.removeCallbacks(ticker); currentPlayer?.dismiss(); super.onStop() }
+    override fun onStop() { handler.removeCallbacks(ticker); activeVideo?.pause(); super.onStop() }
     private val blue = Color.rgb(20,61,184)
     private val ids = mutableSetOf<Long>()
     private val lang get() = resources.configuration.locales[0].language
@@ -210,7 +211,7 @@ class MainActivity : Activity() {
         playCard.addView(chip(t("My saved videos","Mis videos guardados","Meus vídeos salvos")){switchPage(1)})
         player.addView(playCard)
         settings.addView(chip(t("Help & privacy","Ayuda y privacidad","Ajuda e privacidade")){showHelp()})
-        settings.addView(label("MP4 Video Downloader & Player  1.2.2",12f))
+        settings.addView(label("MP4 Video Downloader & Player  1.2.3",12f))
         downloads.addView(label(t("My downloads","Mis descargas","Meus downloads"),22f,ink).apply{setTypeface(null,Typeface.BOLD)})
         downloads.addView(label(t("Live progress • Stored on this device","Progreso en vivo • Archivos en este dispositivo","Progresso ao vivo • Arquivos neste dispositivo"),12f))
         val tabs=Spinner(this)
@@ -249,6 +250,8 @@ class MainActivity : Activity() {
     private fun confirmDownload(){
         val value=LinkRules.recognize(link.text.toString()) ?: link.text.toString().trim()
         val uri=Uri.parse(value)
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(link.windowToken,0)
+        link.clearFocus()
         val platform=LinkRules.platform(value)
         if(!LinkRules.allowed(value) && platform==null){
             toast(t("Paste a valid HTTPS video link.","Pega un enlace de video HTTPS válido.","Cole um link de vídeo HTTPS válido."));return
@@ -269,12 +272,8 @@ class MainActivity : Activity() {
             })
         }else{
             resultCard.addView(label("MP4  •  "+t("Original quality","Calidad original","Qualidade original"),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
-            val permission=CheckBox(this).apply{text=t("I have permission to save this video","Tengo autorización para guardar este video","Tenho autorização para salvar este vídeo")}
-            resultCard.addView(permission)
-            val download=button(t("↓  Download MP4","↓  Descargar MP4","↓  Baixar MP4")){enqueue(uri)}
-            download.isEnabled=false;download.alpha=.5f
-            permission.setOnCheckedChangeListener{_,checked->download.isEnabled=checked;download.alpha=if(checked)1f else .5f}
-            resultCard.addView(download)
+            resultCard.addView(label(t("By downloading, you confirm you have permission to save this video.","Al descargar, confirmas que tienes autorización para guardar este video.","Ao baixar, você confirma que tem autorização para salvar este vídeo."),13f))
+            resultCard.addView(button(t("↓  Download MP4","↓  Descargar MP4","↓  Baixar MP4")){enqueue(uri)})
         }
         resultCard.post{resultCard.requestRectangleOnScreen(android.graphics.Rect(0,0,resultCard.width,resultCard.height),false)}
     }
@@ -289,12 +288,14 @@ class MainActivity : Activity() {
                 }
             }
             if (duplicate) { toast(t("Already in your downloads","Ya está en tus descargas","Já está nos seus downloads")); return }
-            ids.add(manager.enqueue(req));persist();refresh()
+            val downloadId=manager.enqueue(req)
+            ids.add(downloadId);persist()
+            filter=0;search.text.clear();lastSnapshot=""
             link.text.clear()
             resultCard.visibility=View.GONE
             switchPage(1)
             toast(t("Download started","Descarga iniciada","Download iniciado"))
-        }catch(e:Exception){toast(t("Could not start download","No se pudo iniciar la descarga","Não foi possível iniciar o download"))}
+        }catch(e:Exception){android.util.Log.e("MP4Download","Unable to enqueue",e);toast(t("Could not start download","No se pudo iniciar la descarga","Não foi possível iniciar o download")+": "+e.javaClass.simpleName)}
     }
     private fun persist(){getPreferences(0).edit().putStringSet("ids",ids.map{it.toString()}.toSet()).apply()}
     private fun refresh(){
@@ -331,7 +332,7 @@ class MainActivity : Activity() {
                 item.addView(label(if(total>0) "$percent%  ·  " + android.text.format.Formatter.formatFileSize(this,done) + " / " + android.text.format.Formatter.formatFileSize(this,total) else android.text.format.Formatter.formatFileSize(this,done),13f))
                 val state=when(status){
                     DownloadManager.STATUS_SUCCESSFUL->t("Completed","Completado","Concluído")
-                    DownloadManager.STATUS_FAILED->t("Failed","Fallido","Falhou")
+                    DownloadManager.STATUS_FAILED->t("Failed","Fallido","Falhou")+" ("+c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))+")"
                     DownloadManager.STATUS_PAUSED->t("Waiting for network or retry","Esperando red o reintento","Aguardando rede ou nova tentativa")
                     DownloadManager.STATUS_RUNNING->t("Downloading","Descargando","Baixando")
                     else->t("Queued","En cola","Na fila")
@@ -373,7 +374,52 @@ class MainActivity : Activity() {
         }
     }
     private fun play(uri:Uri){
-        val video=VideoView(this);val dialog=Dialog(this);currentPlayer=dialog;dialog.setContentView(video);val controller=MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);video.setOnErrorListener { _, _, _ -> toast(t("This video cannot be played","No se puede reproducir este video","Não foi possível reproduzir este vídeo")); dialog.dismiss(); true };video.setVideoURI(uri);dialog.setOnDismissListener{video.stopPlayback();currentPlayer=null};dialog.show();dialog.window?.setLayout(-1,-1);video.start()
+        currentPlayer?.dismiss()
+        val dialog=Dialog(this,android.R.style.Theme_Material_NoActionBar)
+        val container=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.BLACK)}
+        val close=button(t("Close player","Cerrar reproductor","Fechar reprodutor")){dialog.dismiss()}
+        container.addView(close,LinearLayout.LayoutParams(-1,dp(48)))
+        val stage=android.widget.FrameLayout(this)
+        val video=VideoView(this)
+        stage.addView(video,android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER))
+        val loading=ProgressBar(this)
+        stage.addView(loading,android.widget.FrameLayout.LayoutParams(dp(48),dp(48),android.view.Gravity.CENTER))
+        container.addView(stage,LinearLayout.LayoutParams(-1,0,1f))
+        val controls=row().apply{setBackgroundColor(Color.WHITE)}
+        distribute(controls,chip("−10 s"){if(video.isPlaying || video.duration>0)video.seekTo((video.currentPosition-10000).coerceAtLeast(0))})
+        val toggle=chip(t("Play / Pause","Reproducir / Pausa","Reproduzir / Pausar")){if(video.isPlaying)video.pause() else if(video.duration>0)video.start()}
+        distribute(controls,toggle)
+        distribute(controls,chip("+10 s"){if(video.duration>0)video.seekTo((video.currentPosition+10000).coerceAtMost(video.duration))})
+        container.addView(controls)
+        val seek=SeekBar(this).apply{max=1000;isEnabled=false}
+        container.addView(seek)
+        val clock=label("00:00 / 00:00",13f,Color.WHITE)
+        container.addView(clock)
+        fun time(ms:Int):String{val seconds=ms.coerceAtLeast(0)/1000;return String.format(java.util.Locale.ROOT,"%02d:%02d",seconds/60,seconds%60)}
+        val update=object:Runnable{override fun run(){
+            if(!dialog.isShowing)return
+            val duration=video.duration
+            if(duration>0){seek.progress=(video.currentPosition.toLong()*1000/duration).toInt();clock.text=time(video.currentPosition)+" / "+time(duration)}
+            handler.postDelayed(this,500)
+        }}
+        seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onStartTrackingTouch(bar:SeekBar){}
+            override fun onStopTrackingTouch(bar:SeekBar){}
+            override fun onProgressChanged(bar:SeekBar,progress:Int,fromUser:Boolean){if(fromUser&&video.duration>0)video.seekTo((video.duration.toLong()*progress/1000).toInt())}
+        })
+        video.setOnPreparedListener{loading.visibility=View.GONE;seek.isEnabled=true;video.start()}
+        video.setOnCompletionListener{video.seekTo(0);video.pause()}
+        video.setOnErrorListener{_,what,extra->
+            android.util.Log.e("MP4Player","Playback error "+what+"/"+extra)
+            loading.visibility=View.GONE;toast(t("Cannot play this file. Check its video format.","No se puede reproducir este archivo. Comprueba su formato.","Não foi possível reproduzir este arquivo. Verifique o formato."));dialog.dismiss();true
+        }
+        dialog.setContentView(container)
+        dialog.setOnDismissListener{handler.removeCallbacks(update);video.stopPlayback();activeVideo=null;currentPlayer=null}
+        currentPlayer=dialog;activeVideo=video
+        dialog.show()
+        dialog.window?.setLayout(-1,-1)
+        video.setVideoURI(uri)
+        handler.post(update)
     }
     private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_LONG).show()}
 }
