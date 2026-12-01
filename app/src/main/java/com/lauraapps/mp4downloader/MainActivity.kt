@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         if(clip==null) null else (0 until minOf(clip.itemCount,10)).firstNotNullOfOrNull { index ->
             val item=clip.getItemAt(index)
-            LinkRules.recognize(item.text?.toString() ?: item.uri?.toString().orEmpty())
+            sharedUrl(item.text?.toString() ?: item.uri?.toString().orEmpty())
         }
     }.getOrNull()
     private fun useCandidate(value:String){
@@ -238,7 +238,7 @@ class MainActivity : Activity() {
         if(intent.action==Intent.ACTION_SEND)acceptShared(intent)
     }
     private fun acceptShared(intent:Intent){
-        val candidate=LinkRules.recognize(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        val candidate=sharedUrl(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         if(candidate!=null){switchPage(0);useCandidate(candidate)}
         else toast(t("Shared link is not recognized","El enlace compartido no se reconoce","O link compartilhado não foi reconhecido"))
     }
@@ -264,13 +264,15 @@ class MainActivity : Activity() {
             resultCard.addView(label(t("Finding video…","Buscando video…","Buscando vídeo…"),18f,ink))
             resultCard.addView(ProgressBar(this))
             Thread {
-                val media=runCatching { resolvePublicVideo(value) }.getOrNull()
+                val attempt=runCatching { resolvePublicVideo(value) }
+                val media=attempt.getOrNull()
                 runOnUiThread {
                     if(isFinishing || isDestroyed || sharedUrl(link.text.toString())!=value) return@runOnUiThread
                     resultCard.removeAllViews()
                     if(media!=null) enqueue(Uri.parse(media))
                     else {
-                        resultCard.addView(label(t("No accessible MP4 found. Try an authorized direct video link.","No se encontró un MP4 accesible. Prueba un enlace directo autorizado.","Nenhum MP4 acessível encontrado. Tente um link direto autorizado."),14f))
+                        resultCard.addView(label(attempt.exceptionOrNull()?.let { t("Connection error: ","Error de conexión: ","Erro de conexão: ")+it.javaClass.simpleName } ?: t("No downloadable MP4 was exposed by this page.","Esta página no ofrece un MP4 descargable.","Esta página não oferece um MP4 para download."),14f))
+                        resultCard.addView(button(t("Retry","Reintentar","Tentar novamente")){confirmDownload()})
                     }
                 }
             }.start()
@@ -343,7 +345,7 @@ class MainActivity : Activity() {
                     val location=connection.getHeaderField("Location") ?: return null
                     current=java.net.URI(current).resolve(location).toString()
                 } else {
-                    if(status !in 200..299) return null
+                    if(status !in 200..299) throw java.io.IOException("HTTP $status")
                     if(isMp4Response(connection)) return current
                     if(!connection.contentType.orEmpty().contains("text/html",true)) return null
                     val html=connection.inputStream.bufferedReader().use { reader ->
@@ -386,7 +388,7 @@ class MainActivity : Activity() {
     }
     private fun enqueue(uri:Uri){
         try{
-            val name=LinkRules.fileName(uri.toString(),System.currentTimeMillis())
+            val name="video_"+System.currentTimeMillis()+".mp4"
             val req=DownloadManager.Request(uri).setTitle(name).setMimeType("video/mp4").setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,name)
             if(wifi.isChecked) req.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
             val duplicate = ids.any { id ->
@@ -394,7 +396,7 @@ class MainActivity : Activity() {
                     row.moveToFirst() && row.getString(row.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)) == uri.toString() && row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_FAILED
                 }
             }
-            if (duplicate) { toast(t("Already in your downloads","Ya está en tus descargas","Já está nos seus downloads")); return }
+            if (duplicate) { resultCard.visibility=View.GONE; switchPage(1); toast(t("Already in your downloads","Ya está en tus descargas","Já está nos seus downloads")); return }
             val downloadId=manager.enqueue(req)
             ids.add(downloadId);persist()
             filter=0;search.text.clear();lastSnapshot=""
