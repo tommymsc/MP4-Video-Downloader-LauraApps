@@ -20,6 +20,35 @@ import android.widget.*
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
+    private lateinit var shell: LinearLayout
+    private lateinit var home: LinearLayout
+    private lateinit var downloads: LinearLayout
+    private lateinit var player: LinearLayout
+    private lateinit var settings: LinearLayout
+    private lateinit var navbar: LinearLayout
+    private lateinit var heading: TextView
+    private var page=0
+    private val red=Color.rgb(229,24,48)
+    private val ink=Color.rgb(16,28,59)
+    private val pale=Color.rgb(239,243,252)
+    private fun space(parent:LinearLayout,h:Int){parent.addView(Space(this).apply{minimumHeight=dp(h)})}
+    private fun panel()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=rounded(Color.WHITE);elevation=dp(2).toFloat()}
+    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL}
+    private fun chip(s:String,action:()->Unit)=TextView(this).apply{
+        text=s;textSize=12f;setTextColor(blue);gravity=android.view.Gravity.CENTER;minHeight=dp(44);setPadding(dp(6),0,dp(6),0)
+        background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22204BCB),rounded(pale),null)
+        setOnClickListener{action()}
+    }
+    private fun distribute(parent:LinearLayout,view:View){parent.addView(view,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})}
+    private fun switchPage(index:Int){
+        page=index
+        val pages=listOf(home,downloads,player,settings)
+        pages.forEachIndexed{i,v->v.visibility=if(i==index)View.VISIBLE else View.GONE}
+        heading.text=listOf("MP4 Video Downloader & Player",t("Downloads","Descargas","Downloads"),t("Player","Reproductor","Reprodutor"),t("Settings","Ajustes","Configurações"))[index]
+        for(i in 0 until navbar.childCount){val nav=navbar.getChildAt(i) as TextView;nav.setTextColor(if(i==index)red else ink);nav.setTypeface(null,if(i==index)Typeface.BOLD else Typeface.NORMAL)}
+        if(index==1)invalidateList()
+        if(index==0){inspectedThisFocus=false;inspectWhenFocused()}
+    }
     private lateinit var link: EditText
     private lateinit var list: LinearLayout
     private lateinit var manager: DownloadManager
@@ -37,7 +66,7 @@ class MainActivity : Activity() {
         if(hasFocus) inspectWhenFocused()
     }
     private fun inspectWhenFocused(){
-        if(!resumed || !hasWindowFocus() || !::suggestion.isInitialized || inspectedThisFocus || !prefs.getBoolean("smart_clip",false))return
+        if(page!=0 || !resumed || !hasWindowFocus() || !::suggestion.isInitialized || inspectedThisFocus || !prefs.getBoolean("smart_clip",false))return
         inspectedThisFocus=true
         if(link.text.isNotBlank())return
         val candidate=clipboardCandidate()
@@ -76,7 +105,7 @@ class MainActivity : Activity() {
     }
     override fun onStart() { super.onStart(); lastSnapshot = ""; handler.post(ticker) }
     override fun onStop() { handler.removeCallbacks(ticker); currentPlayer?.dismiss(); super.onStop() }
-    private val blue = Color.rgb(23,89,231)
+    private val blue = Color.rgb(20,61,184)
     private val ids = mutableSetOf<Long>()
     private val lang get() = resources.configuration.locales[0].language
     private fun t(en:String, es:String, pt:String) = when(lang) {"es"->es;"pt"->pt;else->en}
@@ -84,38 +113,58 @@ class MainActivity : Activity() {
     private fun invalidateList(){lastSnapshot="";refresh()}
     private fun rounded(color:Int) = GradientDrawable().apply { setColor(color); cornerRadius=dp(14).toFloat() }
     private fun label(s:String, size:Float, color:Int=Color.rgb(24,40,67)) = TextView(this).apply { text=s;textSize=size;setTextColor(color);setPadding(0,dp(8),0,dp(8)) }
-    private fun button(s:String, action:()->Unit) = Button(this).apply { text=s;isAllCaps=false;setTextColor(Color.WHITE);background=rounded(blue);setOnClickListener{action()}; minimumHeight=dp(52) }
+    private fun button(s:String, action:()->Unit) = Button(this).apply { text=s;isAllCaps=false;setTextColor(Color.WHITE);background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44FFFFFF),rounded(red),null);setOnClickListener{action()}; minimumHeight=dp(48) }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         manager=getSystemService(DOWNLOAD_SERVICE) as DownloadManager
         ids.addAll(getPreferences(0).getStringSet("ids",emptySet()).orEmpty().mapNotNull{it.toLongOrNull()})
-        val scroll=ScrollView(this)
-        root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(36),dp(20),dp(36));setBackgroundColor(Color.rgb(242,245,250)) }
-        scroll.addView(root);setContentView(scroll)
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(bars.left+dp(20),bars.top+dp(20),bars.right+dp(20),bars.bottom+dp(20))
-            } else {
+        shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(pale)}
+        setContentView(shell)
+        shell.setOnApplyWindowInsetsListener { v,insets ->
+            if(Build.VERSION.SDK_INT>=30){
+                val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+            }else{
                 @Suppress("DEPRECATION")
-                v.setPadding(dp(20),insets.systemWindowInsetTop+dp(20),dp(20),insets.systemWindowInsetBottom+dp(20))
-            }
-            insets
+                v.setPadding(0,insets.systemWindowInsetTop,0,insets.systemWindowInsetBottom)
+            };insets
         }
-        val hero=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; background=rounded(blue); setPadding(dp(18),dp(18),dp(18),dp(18)) }
-        hero.addView(label("MP4  •  HD PLAYER",12f,Color.WHITE).apply{setTypeface(null,Typeface.BOLD)})
-        hero.addView(label(t("Your videos, with you.","Tus videos, contigo.","Seus vídeos, com você."),26f,Color.WHITE).apply{setTypeface(null,Typeface.BOLD)})
-        hero.addView(label(t("Download. Save. Play offline.","Descarga. Guarda. Reproduce sin internet.","Baixe. Salve. Reproduza offline."),14f,Color.WHITE))
-        root.addView(hero)
-        root.addView(Space(this).apply{minimumHeight=dp(16)})
-        val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=rounded(Color.WHITE);setPadding(dp(16),dp(16),dp(16),dp(16))}
-        root.addView(card)
-        card.addView(label(t("Download video","Descargar video","Baixar vídeo"),20f))
-        link=EditText(this).apply{hint="https://...";inputType=17;setSingleLine(true)}
+        val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(blue,Color.rgb(12,31,115)));setPadding(dp(18),dp(12),dp(18),dp(10))}
+        val top=row()
+        val logo=ImageView(this).apply{setImageResource(R.drawable.ic_brand);contentDescription="MP4";layoutParams=LinearLayout.LayoutParams(dp(46),dp(46)).apply{marginEnd=dp(12)}}
+        top.addView(logo)
+        heading=label("MP4 Video Downloader & Player",19f,Color.WHITE).apply{setTypeface(null,Typeface.BOLD)}
+        top.addView(heading,LinearLayout.LayoutParams(0,-2,1f));header.addView(top)
+        header.addView(label(t("Fast • Simple • Offline","Rápido • Fácil • Sin conexión","Rápido • Fácil • Offline"),12f,Color.WHITE))
+        shell.addView(header);shell.addView(View(this).apply{setBackgroundColor(red)},LinearLayout.LayoutParams(-1,dp(5)))
+        val scroll=ScrollView(this).apply{isFillViewport=true}
+        root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14))}
+        scroll.addView(root);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        home=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        downloads=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        player=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        settings=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        listOf(home,downloads,player,settings).forEach{root.addView(it)}
+        navbar=row().apply{setBackgroundColor(Color.WHITE);elevation=dp(5).toFloat()}
+        val names=listOf(t("Home","Inicio","Início"),t("Downloads","Descargas","Downloads"),t("Player","Reproductor","Player"),t("Settings","Ajustes","Ajustes"))
+        val symbols=listOf("⌂","↓","▷","⚙")
+        names.forEachIndexed{i,name->navbar.addView(TextView(this).apply{text=symbols[i]+"\n"+name;gravity=android.view.Gravity.CENTER;textSize=12f;minHeight=dp(60);setOnClickListener{switchPage(i);scroll.scrollTo(0,0)}},LinearLayout.LayoutParams(0,-2,1f))}
+        shell.addView(navbar)
+        val card=panel()
+        home.addView(card)
+        card.addView(label(t("Download video","Descargar video","Baixar vídeo"),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
+        link=EditText(this).apply{hint=t("Paste video link","Pega el enlace del video","Cole o link do vídeo");inputType=17;setSingleLine(true)}
         card.addView(link)
         link.setPadding(dp(12),dp(12),dp(12),dp(12))
         link.background=rounded(Color.rgb(238,243,251))
-        card.addView(button(t("Paste link","Pegar enlace","Colar link")){pasteSmart()})
+        space(card,10)
+        card.addView(button(t("↓  Analyze","↓  Analizar","↓  Analisar")){confirmDownload()})
+        space(card,6)
+        val shortcuts=row()
+        distribute(shortcuts,chip(t("Paste","Pegar","Colar")){pasteSmart()})
+        distribute(shortcuts,chip(t("Clear","Limpiar","Limpar")){link.text.clear();suggestion.visibility=View.GONE})
+        distribute(shortcuts,chip(t("Supported links","Compatibilidad","Links aceitos")){showHelp()})
+        card.addView(shortcuts)
         suggestion=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL; background=rounded(Color.rgb(225,247,237));setPadding(dp(12),dp(8),dp(12),dp(8));visibility=View.GONE
         }
@@ -124,7 +173,7 @@ class MainActivity : Activity() {
         suggestion.addView(button(t("Use copied link","Usar enlace copiado","Usar link copiado")){suggested?.let{useCandidate(it)}})
         suggestion.addView(button(t("Dismiss","Omitir","Dispensar")){dismissed=suggested;suggested=null;suggestion.visibility=View.GONE})
         card.addView(suggestion)
-        card.addView(CheckBox(this).apply{
+        settings.addView(Switch(this).apply{
             text=t("Suggest copied links when opening the app","Sugerir enlaces copiados al abrir la app","Sugerir links copiados ao abrir o app")
             isChecked=prefs.getBoolean("smart_clip",false)
             setOnCheckedChangeListener{_,checked->
@@ -139,25 +188,33 @@ class MainActivity : Activity() {
             isChecked=prefs.getBoolean("wifi",false)
             setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("wifi",checked).apply()}
         }
-        card.addView(wifi)
-        card.addView(button(t("Download MP4","Descargar MP4","Baixar MP4")){confirmDownload()})
-        root.addView(Space(this).apply{minimumHeight=dp(12)})
-        root.addView(button(t("Open local video","Abrir video del teléfono","Abrir vídeo local")){
+        settings.addView(wifi)
+        space(home,16)
+        val info=panel().apply{background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFFE5EEFF.toInt(),0xFFFFEBEF.toInt())).apply{cornerRadius=dp(18).toFloat()}}
+        info.addView(label("▶  MP4",32f,blue).apply{setTypeface(null,Typeface.BOLD)})
+        info.addView(label(t("Fast downloads. Easy playback.","Descargas rápidas. Reproducción fácil.","Downloads rápidos. Reprodução fácil."),23f,ink).apply{setTypeface(null,Typeface.BOLD)})
+        info.addView(label(t("✓ Original video quality\n✓ Stored on your device\n✓ No account required","✓ Calidad original del video\n✓ Guardado en tu dispositivo\n✓ Sin necesidad de cuenta","✓ Qualidade original do vídeo\n✓ Salvo no dispositivo\n✓ Sem necessidade de conta"),15f,ink))
+        home.addView(info)
+        space(home,12)
+        home.addView(chip(t("View my downloads →","Ver mis descargas →","Ver meus downloads →")){switchPage(1)})
+        val playCard=panel()
+        playCard.addView(label("▷",48f,blue).apply{gravity=android.view.Gravity.CENTER})
+        playCard.addView(label(t("Offline video player","Reproductor sin conexión","Reprodutor offline"),22f,ink))
+        playCard.addView(button(t("Open local video","Abrir video del teléfono","Abrir vídeo local")){
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="video/*";addCategory(Intent.CATEGORY_OPENABLE)},openVideo)
         })
-        root.addView(button(t("Help & privacy","Ayuda y privacidad","Ajuda e privacidade")){
-            AlertDialog.Builder(this).setTitle(t("About downloads","Sobre las descargas","Sobre downloads"))
-                .setMessage(t("Use a direct HTTPS video URL with permission. No account or upload is needed. Downloads stay in app storage and are removed when you uninstall; export important files first. YouTube and restricted streams are not supported.","Usa una URL HTTPS directa con autorización. No necesitas cuenta ni subir archivos. Las descargas quedan en la app y se borran al desinstalarla; exporta los archivos importantes. YouTube y emisiones restringidas no son compatibles.","Use uma URL HTTPS direta autorizada. Não é necessário criar conta nem enviar arquivos. Os downloads ficam no app e são removidos ao desinstalar; exporte arquivos importantes. YouTube e transmissões restritas não são compatíveis."))
-                .setPositiveButton(android.R.string.ok,null).show()
-        })
-        root.addView(label(t("My downloads","Mis descargas","Meus downloads"),20f))
-        root.addView(label(t("Live progress • Stored on this device","Progreso en vivo • Archivos en este dispositivo","Progresso ao vivo • Arquivos neste dispositivo"),12f))
+        playCard.addView(chip(t("My saved videos","Mis videos guardados","Meus vídeos salvos")){switchPage(1)})
+        player.addView(playCard)
+        settings.addView(chip(t("Help & privacy","Ayuda y privacidad","Ajuda e privacidade")){showHelp()})
+        settings.addView(label("MP4 Video Downloader & Player  1.2.0",12f))
+        downloads.addView(label(t("My downloads","Mis descargas","Meus downloads"),22f,ink).apply{setTypeface(null,Typeface.BOLD)})
+        downloads.addView(label(t("Live progress • Stored on this device","Progreso en vivo • Archivos en este dispositivo","Progresso ao vivo • Arquivos neste dispositivo"),12f))
         val tabs=Spinner(this)
         tabs.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf(t("All downloads","Todas las descargas","Todos os downloads"),t("Completed","Completadas","Concluídos"),t("Active","En curso","Em andamento"),t("Failed","Fallidas","Falhos")))
-        root.addView(tabs)
+        downloads.addView(tabs)
         search=EditText(this).apply{hint=t("Search videos","Buscar videos","Pesquisar vídeos");setSingleLine(true)}
-        root.addView(search)
-        list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(list)
+        downloads.addView(search)
+        list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};downloads.addView(list)
         tabs.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:AdapterView<*>?){}
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){filter=position;invalidateList()}
@@ -167,6 +224,7 @@ class MainActivity : Activity() {
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){invalidateList()}
             override fun afterTextChanged(s:android.text.Editable?){}
         })
+        switchPage(0)
         if(intent.action==Intent.ACTION_SEND) acceptShared(intent)
         refresh()
     }
@@ -176,15 +234,24 @@ class MainActivity : Activity() {
     }
     private fun acceptShared(intent:Intent){
         val candidate=LinkRules.extract(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
-        if(candidate!=null)useCandidate(candidate)
+        if(candidate!=null){switchPage(0);useCandidate(candidate)}
         else toast(t("Shared link is not a supported MP4","El enlace compartido no es un MP4 compatible","O link compartilhado não é um MP4 compatível"))
+    }
+    private fun showHelp(){
+        AlertDialog.Builder(this).setTitle(t("Supported links","Enlaces compatibles","Links compatíveis"))
+            .setMessage(t("Direct authorized HTTPS MP4 files only. No account or server uploads. Export important videos before uninstalling. YouTube and restricted streams are not supported.","Solo archivos MP4 directos HTTPS autorizados. Sin cuenta ni envío a servidores propios. Exporta los videos importantes antes de desinstalar. YouTube y transmisiones restringidas no son compatibles.","Somente arquivos MP4 HTTPS diretos autorizados. Sem conta ou envio ao servidor próprio. Exporte vídeos importantes antes de desinstalar. YouTube e transmissões restritas não são compatíveis."))
+            .setPositiveButton(android.R.string.ok,null).show()
     }
     private fun confirmDownload(){
         val uri=Uri.parse(link.text.toString().trim())
         if(!LinkRules.allowed(uri.toString())){
             toast(t("Use an authorized direct HTTPS MP4 link.","Usa un enlace HTTPS directo a un MP4 autorizado.","Use um link HTTPS direto para MP4 autorizado."));return
         }
-        AlertDialog.Builder(this).setMessage(t("Do you have permission to save this video?","¿Tienes autorización para guardar este video?","Você tem autorização para salvar este vídeo?")).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok){_,_->enqueue(uri)}.show()
+        val detail=panel()
+        detail.addView(label("MP4  •  "+t("Original quality","Calidad original","Qualidade original"),18f,blue).apply{setTypeface(null,Typeface.BOLD)})
+        detail.addView(label(uri.host.orEmpty(),14f))
+        detail.addView(label(t("Save only if you have permission. The actual file size and progress appear after starting.","Guarda solo si tienes autorización. El tamaño real y el progreso aparecen al iniciar.","Salve apenas se tiver autorização. O tamanho real e o progresso aparecem após iniciar."),14f))
+        AlertDialog.Builder(this).setTitle(t("Download video","Descargar video","Baixar vídeo")).setView(detail).setNegativeButton(android.R.string.cancel,null).setPositiveButton(t("Download","Descargar","Baixar")){_,_->enqueue(uri)}.show()
     }
     private fun enqueue(uri:Uri){
         try{
@@ -199,6 +266,7 @@ class MainActivity : Activity() {
             if (duplicate) { toast(t("Already in your downloads","Ya está en tus descargas","Já está nos seus downloads")); return }
             ids.add(manager.enqueue(req));persist();refresh()
             link.text.clear()
+            switchPage(1)
             toast(t("Download started","Descarga iniciada","Download iniciado"))
         }catch(e:Exception){toast(t("Could not start download","No se pudo iniciar la descarga","Não foi possível iniciar o download"))}
     }
@@ -245,17 +313,17 @@ class MainActivity : Activity() {
                 val speed=speeds[id]?:0L
                 item.addView(label(state+if(status==DownloadManager.STATUS_RUNNING && speed>0) " · "+android.text.format.Formatter.formatFileSize(this,speed)+"/s" else "",13f))
                 if(status==DownloadManager.STATUS_SUCCESSFUL){
-                    item.addView(button(t("Play","Reproducir","Reproduzir")){manager.getUriForDownloadedFile(id)?.let{play(it)} ?: toast(t("File unavailable","Archivo no disponible","Arquivo indisponível"))})
-                    item.addView(button(t("Export video","Exportar video","Exportar vídeo")){
+                    item.addView(chip(t("▶ Play","▶ Reproducir","▶ Reproduzir")){manager.getUriForDownloadedFile(id)?.let{play(it)} ?: toast(t("File unavailable","Archivo no disponible","Arquivo indisponível"))})
+                    item.addView(chip(t("Export video","Exportar video","Exportar vídeo")){
                         exportId=id
                         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="video/mp4";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,title)},exportVideo)
                     })
                 }
                 if(status==DownloadManager.STATUS_FAILED){
                     val original=c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI))
-                    item.addView(button(t("Retry","Reintentar","Tentar novamente")){link.setText(original);confirmDownload()})
+                    item.addView(chip(t("Retry","Reintentar","Tentar novamente")){link.setText(original);confirmDownload()})
                 }
-                item.addView(button(t("Remove","Eliminar","Remover")){AlertDialog.Builder(this).setMessage(t("Remove this download?","¿Eliminar esta descarga?","Remover este download?")).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok){_,_->manager.remove(id);ids.remove(id);persist();refresh()}.show()})
+                item.addView(chip(t("Remove","Eliminar","Remover")){AlertDialog.Builder(this).setMessage(t("Remove this download?","¿Eliminar esta descarga?","Remover este download?")).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok){_,_->manager.remove(id);ids.remove(id);persist();refresh()}.show()})
             }
         }
         if(list.childCount==0) list.addView(label(t("No matching videos","No hay videos coincidentes","Nenhum vídeo encontrado"),14f))
