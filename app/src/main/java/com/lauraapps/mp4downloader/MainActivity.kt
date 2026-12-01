@@ -24,6 +24,42 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var manager: DownloadManager
     private lateinit var wifi: CheckBox
+    private lateinit var suggestion: LinearLayout
+    private lateinit var suggestionText: TextView
+    private var suggested: String? = null
+    private var dismissed: String? = null
+    private var inspectedThisFocus = false
+    private var resumed = false
+    override fun onResume(){super.onResume();resumed=true;inspectedThisFocus=false;inspectWhenFocused()}
+    override fun onPause(){resumed=false;super.onPause()}
+    override fun onWindowFocusChanged(hasFocus:Boolean){
+        super.onWindowFocusChanged(hasFocus)
+        if(hasFocus) inspectWhenFocused()
+    }
+    private fun inspectWhenFocused(){
+        if(!resumed || !hasWindowFocus() || !::suggestion.isInitialized || inspectedThisFocus || !prefs.getBoolean("smart_clip",false))return
+        inspectedThisFocus=true
+        if(link.text.isNotBlank())return
+        val candidate=clipboardCandidate()
+        suggested=candidate
+        suggestion.visibility=if(candidate!=null && candidate!=dismissed) View.VISIBLE else View.GONE
+        suggestionText.text=candidate?.let{Uri.parse(it).host}.orEmpty()
+    }
+    private fun clipboardCandidate():String?=runCatching{
+        val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        if(clip==null) null else (0 until minOf(clip.itemCount,10)).firstNotNullOfOrNull { index ->
+            val item=clip.getItemAt(index)
+            LinkRules.extract(item.text?.toString() ?: item.uri?.toString().orEmpty())
+        }
+    }.getOrNull()
+    private fun useCandidate(value:String){
+        link.setText(value);link.setSelection(link.text.length);dismissed=value;suggested=null;suggestion.visibility=View.GONE
+    }
+    private fun pasteSmart(){
+        val candidate=clipboardCandidate()
+        if(candidate==null) toast(t("No compatible MP4 link in clipboard","No hay un enlace MP4 compatible en el portapapeles","Nenhum link MP4 compatível na área de transferência"))
+        else useCandidate(candidate)
+    }
     private lateinit var search: EditText
     private var filter = 0
     private val samples = mutableMapOf<Long, Pair<Long,Long>>()
@@ -79,7 +115,24 @@ class MainActivity : Activity() {
         card.addView(link)
         link.setPadding(dp(12),dp(12),dp(12),dp(12))
         link.background=rounded(Color.rgb(238,243,251))
-        card.addView(button(t("Paste link","Pegar enlace","Colar link")){val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip;link.setText(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())})
+        card.addView(button(t("Paste link","Pegar enlace","Colar link")){pasteSmart()})
+        suggestion=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL; background=rounded(Color.rgb(225,247,237));setPadding(dp(12),dp(8),dp(12),dp(8));visibility=View.GONE
+        }
+        suggestion.addView(label(t("Compatible link found","Enlace compatible detectado","Link compatível detectado"),15f).apply{setTypeface(null,Typeface.BOLD)})
+        suggestionText=label("",13f);suggestion.addView(suggestionText)
+        suggestion.addView(button(t("Use copied link","Usar enlace copiado","Usar link copiado")){suggested?.let{useCandidate(it)}})
+        suggestion.addView(button(t("Dismiss","Omitir","Dispensar")){dismissed=suggested;suggested=null;suggestion.visibility=View.GONE})
+        card.addView(suggestion)
+        card.addView(CheckBox(this).apply{
+            text=t("Suggest copied links when opening the app","Sugerir enlaces copiados al abrir la app","Sugerir links copiados ao abrir o app")
+            isChecked=prefs.getBoolean("smart_clip",false)
+            setOnCheckedChangeListener{_,checked->
+                prefs.edit().putBoolean("smart_clip",checked).apply()
+                if(checked){inspectedThisFocus=false;inspectWhenFocused()}
+                else {suggested=null;suggestion.visibility=View.GONE}
+            }
+        })
         card.addView(label(t("Only save videos you own or have permission to download.","Guarda únicamente videos propios o autorizados.","Salve apenas vídeos próprios ou autorizados."),13f))
         wifi=CheckBox(this).apply{
             text=t("Wi-Fi only","Solo Wi-Fi","Somente Wi-Fi")
@@ -114,8 +167,17 @@ class MainActivity : Activity() {
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){invalidateList()}
             override fun afterTextChanged(s:android.text.Editable?){}
         })
-        if(intent.action==Intent.ACTION_SEND) link.setText(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        if(intent.action==Intent.ACTION_SEND) acceptShared(intent)
         refresh()
+    }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent);setIntent(intent)
+        if(intent.action==Intent.ACTION_SEND)acceptShared(intent)
+    }
+    private fun acceptShared(intent:Intent){
+        val candidate=LinkRules.extract(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        if(candidate!=null)useCandidate(candidate)
+        else toast(t("Shared link is not a supported MP4","El enlace compartido no es un MP4 compatible","O link compartilhado não é um MP4 compatível"))
     }
     private fun confirmDownload(){
         val uri=Uri.parse(link.text.toString().trim())
