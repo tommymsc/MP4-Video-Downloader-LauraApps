@@ -264,14 +264,14 @@ class MainActivity : Activity() {
             resultCard.addView(label(t("Finding video…","Buscando video…","Buscando vídeo…"),18f,ink))
             resultCard.addView(ProgressBar(this))
             Thread {
-                val attempt=runCatching { resolvePublicVideo(value) }
+                val attempt=runCatching { resolvePublicVideo(value) ?: runCatching { probePublicMp4(value) }.getOrNull() }
                 val media=attempt.getOrNull()
                 runOnUiThread {
                     if(isFinishing || isDestroyed || sharedUrl(link.text.toString())!=value) return@runOnUiThread
                     resultCard.removeAllViews()
                     if(media!=null) enqueue(Uri.parse(media))
                     else {
-                        resultCard.addView(label(attempt.exceptionOrNull()?.let { t("Connection error: ","Error de conexión: ","Erro de conexão: ")+it.javaClass.simpleName } ?: t("No downloadable MP4 was exposed by this page.","Esta página no ofrece un MP4 descargable.","Esta página não oferece um MP4 para download."),14f))
+                        resultCard.addView(label(attempt.exceptionOrNull()?.let { t("Connection error: ","Error de conexión: ","Erro de conexão: ")+(it.message ?: it.javaClass.simpleName).take(160) } ?: t("No downloadable MP4 was exposed by this page.","Esta página no ofrece un MP4 descargable.","Esta página não oferece um MP4 para download."),14f))
                         resultCard.addView(button(t("Retry","Reintentar","Tentar novamente")){confirmDownload()})
                     }
                 }
@@ -302,6 +302,7 @@ class MainActivity : Activity() {
                 probe.connectTimeout=5000
                 probe.readTimeout=5000
                 probe.setRequestProperty("Range","bytes=0-63")
+                probe.setRequestProperty("User-Agent","LauraApps Video Downloader/1.2")
                 val status=probe.responseCode
                 if(status in 300..399){
                     val location=probe.getHeaderField("Location") ?: return null
@@ -339,7 +340,8 @@ class MainActivity : Activity() {
                 connection.instanceFollowRedirects=false
                 connection.connectTimeout=10000
                 connection.readTimeout=10000
-                connection.setRequestProperty("Accept","text/html,video/mp4")
+                connection.setRequestProperty("Accept","text/html,application/xhtml+xml,video/mp4,application/octet-stream,*/*;q=0.5")
+                connection.setRequestProperty("User-Agent","LauraApps Video Downloader/1.2")
                 val status=connection.responseCode
                 if(status in 300..399){
                     val location=connection.getHeaderField("Location") ?: return null
@@ -347,7 +349,7 @@ class MainActivity : Activity() {
                 } else {
                     if(status !in 200..299) throw java.io.IOException("HTTP $status")
                     if(isMp4Response(connection)) return current
-                    if(!connection.contentType.orEmpty().contains("text/html",true)) return null
+                    if(!connection.contentType.orEmpty().contains("text/html",true) && !connection.contentType.orEmpty().contains("application/xhtml+xml",true)) return null
                     val html=connection.inputStream.bufferedReader().use { reader ->
                         val buffer=CharArray(262144)
                         val out=StringBuilder()
@@ -362,7 +364,7 @@ class MainActivity : Activity() {
                     fun addCandidate(raw:String?) {
                         if(raw.isNullOrBlank()) return
                         val decoded=raw.replace("&amp;","&").replace("&#38;","&").replace("\\/","/").replace("\\u0026","&")
-                        val candidate=runCatching{java.net.URI(current).resolve(decoded).toString()}.getOrNull() ?: return
+                        val candidate=runCatching{java.net.URI(current).resolve(decoded.trim()).toString()}.getOrNull() ?: return
                         if(safeWebUrl(candidate)) candidates.add(candidate)
                     }
                     val tags=Regex("<(?:meta|video|source)\\b[^>]*>",RegexOption.IGNORE_CASE).findAll(html)
@@ -373,7 +375,7 @@ class MainActivity : Activity() {
                         if(tag.value.startsWith("<video",true)||tag.value.startsWith("<source",true)) addCandidate(attrs["src"])
                     }
                     val normalized=html.replace("\\/","/").replace("\\u0026","&")
-                    for(match in Regex("""["'](?:contentUrl|videoUrl|video_url|mp4Url)["']\s*:\s*["']([^"']+)["']""",RegexOption.IGNORE_CASE).findAll(normalized).take(30)){
+                    for(match in Regex("""["'](?:contentUrl|videoUrl|video_url|mp4Url|content_url)["']\s*:\s*["']([^"']+)["']""",RegexOption.IGNORE_CASE).findAll(normalized).take(30)){
                         addCandidate(match.groupValues[1])
                     }
                     for(candidate in candidates.take(12)){
@@ -389,7 +391,7 @@ class MainActivity : Activity() {
     private fun enqueue(uri:Uri){
         try{
             val name="video_"+System.currentTimeMillis()+".mp4"
-            val req=DownloadManager.Request(uri).setTitle(name).setMimeType("video/mp4").setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,name)
+            val req=DownloadManager.Request(uri).addRequestHeader("User-Agent","LauraApps Video Downloader/1.2").setTitle(name).setMimeType("video/mp4").setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_MOVIES,name)
             if(wifi.isChecked) req.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
             val duplicate = ids.any { id ->
                 manager.query(DownloadManager.Query().setFilterById(id)).use { row ->
