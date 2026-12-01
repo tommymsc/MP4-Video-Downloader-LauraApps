@@ -244,7 +244,7 @@ class MainActivity : Activity() {
     }
     private fun showHelp(){
         AlertDialog.Builder(this).setTitle(t("Supported links","Enlaces compatibles","Links compatíveis"))
-            .setMessage(t("Recognizes Pinterest, TikTok, Instagram, Facebook, X, WhatsApp and other platform links. Downloads direct authorized HTTPS MP4 files only. No account or server uploads. Export important videos before uninstalling. YouTube and restricted streams are not supported.","Reconoce enlaces de Pinterest, TikTok, Instagram, Facebook, X, WhatsApp y otras plataformas. Descarga solo archivos MP4 directos HTTPS autorizados. Sin cuenta ni envío a servidores propios. Exporta los videos importantes antes de desinstalar. YouTube y transmisiones restringidas no son compatibles.","Reconhece links do Pinterest, TikTok, Instagram, Facebook, X, WhatsApp e outras plataformas. Baixa apenas arquivos MP4 HTTPS diretos autorizados. Sem conta ou envio ao servidor próprio. Exporte vídeos importantes antes de desinstalar. YouTube e transmissões restritas não são compatíveis."))
+            .setMessage(t("Recognizes Pinterest, TikTok, Instagram, Facebook, X, WhatsApp and other platform links. Downloads authorized direct HTTPS MP4 files and public video metadata when available. No account or server uploads. Export important videos before uninstalling. YouTube and restricted streams are not supported.","Reconoce enlaces de Pinterest, TikTok, Instagram, Facebook, X, WhatsApp y otras plataformas. Descarga MP4 HTTPS autorizados y detecta videos públicos cuando están disponibles. Sin cuenta ni envío a servidores propios. Exporta los videos importantes antes de desinstalar. YouTube y transmisiones restringidas no son compatibles.","Reconhece links do Pinterest, TikTok, Instagram, Facebook, X, WhatsApp e outras plataformas. Baixa MP4 HTTPS autorizados e detecta vídeos públicos quando disponíveis. Sem conta ou envio ao servidor próprio. Exporte vídeos importantes antes de desinstalar. YouTube e transmissões restritas não são compatíveis."))
             .setPositiveButton(android.R.string.ok,null).show()
     }
     private fun confirmDownload(){
@@ -261,21 +261,65 @@ class MainActivity : Activity() {
         resultCard.visibility=View.VISIBLE
         resultCard.addView(label("✓  "+(platform?:uri.host.orEmpty()),18f,blue).apply{setTypeface(null,Typeface.BOLD)})
         if(!LinkRules.allowed(value)){
-            resultCard.addView(label(t("Download from "+platform,"Descargar desde "+platform,"Baixar de "+platform),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
-            resultCard.addView(label(t("Direct download unavailable. Use the original site's download option if offered.","Descarga directa no disponible. Usa la opción de descarga del sitio si está disponible.","Download direto indisponível. Use a opção de download do site, se disponível."),14f))
-            resultCard.addView(button(t("Open "+platform,"Abrir "+platform,"Abrir "+platform)){
-                runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{toast(t("Cannot open link","No se pudo abrir el enlace","Não foi possível abrir o link"))}
-            })
-            space(resultCard,8)
-            resultCard.addView(chip(t("Open saved video","Abrir video guardado","Abrir vídeo salvo")){
-                switchPage(2);startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="video/*";addCategory(Intent.CATEGORY_OPENABLE)},openVideo)
-            })
+            resultCard.addView(label(t("Finding video…","Buscando video…","Buscando vídeo…"),18f,ink))
+            resultCard.addView(ProgressBar(this))
+            Thread {
+                val media=runCatching { resolvePublicVideo(value) }.getOrNull()
+                runOnUiThread {
+                    if(isFinishing || isDestroyed || LinkRules.recognize(link.text.toString())!=value) return@runOnUiThread
+                    resultCard.removeAllViews()
+                    if(media!=null) enqueue(Uri.parse(media))
+                    else {
+                        resultCard.addView(label(t("No accessible MP4 found. Try an authorized direct video link.","No se encontró un MP4 accesible. Prueba un enlace directo autorizado.","Nenhum MP4 acessível encontrado. Tente um link direto autorizado."),14f))
+                    }
+                }
+            }.start()
         }else{
-            resultCard.addView(label("MP4  •  "+t("Original quality","Calidad original","Qualidade original"),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
-            resultCard.addView(label(t("By downloading, you confirm you have permission to save this video.","Al descargar, confirmas que tienes autorización para guardar este video.","Ao baixar, você confirma que tem autorização para salvar este vídeo."),13f))
-            resultCard.addView(button(t("↓  Download MP4","↓  Descargar MP4","↓  Baixar MP4")){enqueue(uri)})
+            enqueue(uri)
         }
         resultCard.post{resultCard.requestRectangleOnScreen(android.graphics.Rect(0,0,resultCard.width,resultCard.height),false)}
+    }
+    private fun resolvePublicVideo(value:String):String? {
+        var current=value
+        repeat(6) {
+            if(LinkRules.platform(current)==null && !LinkRules.allowed(current)) return null
+            val connection=java.net.URL(current).openConnection() as java.net.HttpURLConnection
+            try {
+                connection.instanceFollowRedirects=false
+                connection.connectTimeout=10000
+                connection.readTimeout=10000
+                connection.setRequestProperty("Accept","text/html,video/mp4")
+                val status=connection.responseCode
+                if(status in 300..399){
+                    val location=connection.getHeaderField("Location") ?: return null
+                    current=java.net.URI(current).resolve(location).toString()
+                } else {
+                    if(status !in 200..299) return null
+                    if(connection.contentType.orEmpty().startsWith("video/mp4",true) && LinkRules.allowed(current)) return current
+                    if(!connection.contentType.orEmpty().contains("text/html",true)) return null
+                    val html=connection.inputStream.bufferedReader().use { reader ->
+                        val buffer=CharArray(262144)
+                        val out=StringBuilder()
+                        while(out.length<2097152){
+                            val count=reader.read(buffer)
+                            if(count<0) break
+                            out.append(buffer,0,count)
+                        }
+                        out.toString()
+                    }
+                    val tags=Regex("<meta\\b[^>]*>",RegexOption.IGNORE_CASE).findAll(html)
+                    for(tag in tags){
+                        val attrs=Regex("""([\\w:-]+)\\s*=\\s*["']([^"']*)["']""").findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                        val property=attrs["property"] ?: attrs["name"]
+                        if(property !in setOf("og:video","og:video:url","og:video:secure_url")) continue
+                        val candidate=attrs["content"]?.replace("&amp;","&") ?: continue
+                        if(LinkRules.allowed(candidate)) return candidate
+                    }
+                    return null
+                }
+            } finally { connection.disconnect() }
+        }
+        return null
     }
     private fun enqueue(uri:Uri){
         try{
