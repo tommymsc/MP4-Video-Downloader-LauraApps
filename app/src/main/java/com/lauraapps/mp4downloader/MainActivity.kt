@@ -45,7 +45,7 @@ class MainActivity : Activity() {
         card.addView(label(t("Download video","Descargar video","Baixar vídeo"),20f))
         link=EditText(this).apply{hint="https://...";inputType=17;setSingleLine(true)}
         card.addView(link)
-        card.addView(button(t("Paste link","Pegar enlace","Colar link")){val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip;link.setText(clip?.getItemAt(0)?.coerceToText(this).orEmpty())})
+        card.addView(button(t("Paste link","Pegar enlace","Colar link")){val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip;link.setText(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())})
         card.addView(label(t("Only save videos you own or have permission to download.","Guarda únicamente videos propios o autorizados.","Salve apenas vídeos próprios ou autorizados."),13f))
         card.addView(button(t("Download MP4","Descargar MP4","Baixar MP4")){confirmDownload()})
         root.addView(label(t("My downloads","Mis descargas","Meus downloads"),20f))
