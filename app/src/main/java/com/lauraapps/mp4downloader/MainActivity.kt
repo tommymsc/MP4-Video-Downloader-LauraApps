@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var manager: DownloadManager
     private lateinit var wifi: CheckBox
     private lateinit var suggestion: LinearLayout
+    private lateinit var resultCard: LinearLayout
     private lateinit var suggestionText: TextView
     private var suggested: String? = null
     private var dismissed: String? = null
@@ -82,7 +83,7 @@ class MainActivity : Activity() {
         }
     }.getOrNull()
     private fun useCandidate(value:String){
-        link.setText(value);link.setSelection(link.text.length);dismissed=value;suggested=null;suggestion.visibility=View.GONE
+        link.setText(value);if(::resultCard.isInitialized)resultCard.visibility=View.GONE;link.setSelection(link.text.length);dismissed=value;suggested=null;suggestion.visibility=View.GONE
     }
     private fun pasteSmart(){
         val candidate=clipboardCandidate()
@@ -158,11 +159,11 @@ class MainActivity : Activity() {
         link.setPadding(dp(12),dp(12),dp(12),dp(12))
         link.background=rounded(Color.rgb(238,243,251))
         space(card,10)
-        card.addView(button(t("↓  Analyze","↓  Analizar","↓  Analisar")){confirmDownload()})
+        card.addView(button(t("↓  Download video","↓  Descargar video","↓  Baixar vídeo")){confirmDownload()})
         space(card,6)
         val shortcuts=row()
         distribute(shortcuts,chip(t("Paste","Pegar","Colar")){pasteSmart()})
-        distribute(shortcuts,chip(t("Clear","Limpiar","Limpar")){link.text.clear();suggestion.visibility=View.GONE})
+        distribute(shortcuts,chip(t("Clear","Limpiar","Limpar")){link.text.clear();suggestion.visibility=View.GONE;resultCard.visibility=View.GONE})
         distribute(shortcuts,chip(t("Supported links","Compatibilidad","Links aceitos")){showHelp()})
         card.addView(shortcuts)
         suggestion=LinearLayout(this).apply{
@@ -194,6 +195,9 @@ class MainActivity : Activity() {
         info.addView(label("▶  MP4",32f,blue).apply{setTypeface(null,Typeface.BOLD)})
         info.addView(label(t("Fast downloads. Easy playback.","Descargas rápidas. Reproducción fácil.","Downloads rápidos. Reprodução fácil."),23f,ink).apply{setTypeface(null,Typeface.BOLD)})
         info.addView(label(t("✓ Original video quality\n✓ Stored on your device\n✓ No account required","✓ Calidad original del video\n✓ Guardado en tu dispositivo\n✓ Sin necesidad de cuenta","✓ Qualidade original do vídeo\n✓ Salvo no dispositivo\n✓ Sem necessidade de conta"),15f,ink))
+        resultCard=panel().apply{visibility=View.GONE}
+        home.addView(resultCard)
+        space(home,12)
         home.addView(info)
         space(home,12)
         home.addView(chip(t("View my downloads →","Ver mis descargas →","Ver meus downloads →")){switchPage(1)})
@@ -206,7 +210,7 @@ class MainActivity : Activity() {
         playCard.addView(chip(t("My saved videos","Mis videos guardados","Meus vídeos salvos")){switchPage(1)})
         player.addView(playCard)
         settings.addView(chip(t("Help & privacy","Ayuda y privacidad","Ajuda e privacidade")){showHelp()})
-        settings.addView(label("MP4 Video Downloader & Player  1.2.1",12f))
+        settings.addView(label("MP4 Video Downloader & Player  1.2.2",12f))
         downloads.addView(label(t("My downloads","Mis descargas","Meus downloads"),22f,ink).apply{setTypeface(null,Typeface.BOLD)})
         downloads.addView(label(t("Live progress • Stored on this device","Progreso en vivo • Archivos en este dispositivo","Progresso ao vivo • Arquivos neste dispositivo"),12f))
         val tabs=Spinner(this)
@@ -246,23 +250,33 @@ class MainActivity : Activity() {
         val value=LinkRules.recognize(link.text.toString()) ?: link.text.toString().trim()
         val uri=Uri.parse(value)
         val platform=LinkRules.platform(value)
-        if(!LinkRules.allowed(value) && platform!=null){
-            AlertDialog.Builder(this).setTitle(platform+" • "+t("Link detected","Enlace detectado","Link detectado"))
-                .setMessage(t("This is a post, not a direct MP4 file. Open the original platform and use its official download option if available, then play the saved video here.","Es una publicación, no un archivo MP4 directo. Abre la plataforma original y usa su opción oficial de descarga si está disponible. Después reproduce el video guardado aquí.","É uma publicação, não um arquivo MP4 direto. Abra a plataforma original e use a opção oficial de download, se disponível. Depois reproduza o vídeo salvo aqui."))
-                .setNegativeButton(android.R.string.cancel,null)
-                .setPositiveButton(t("Open original","Abrir original","Abrir original")){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{toast(t("Cannot open link","No se pudo abrir el enlace","Não foi possível abrir o link"))}}
-                .setNeutralButton(t("Open saved video","Abrir video guardado","Abrir vídeo salvo")){_,_->switchPage(2);startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="video/*";addCategory(Intent.CATEGORY_OPENABLE)},openVideo)}
-                .show()
-            return
+        if(!LinkRules.allowed(value) && platform==null){
+            toast(t("Paste a valid HTTPS video link.","Pega un enlace de video HTTPS válido.","Cole um link de vídeo HTTPS válido."));return
         }
-        if(!LinkRules.allowed(uri.toString())){
-            toast(t("Use an authorized direct HTTPS MP4 link.","Usa un enlace HTTPS directo a un MP4 autorizado.","Use um link HTTPS direto para MP4 autorizado."));return
+        switchPage(0)
+        resultCard.removeAllViews()
+        resultCard.visibility=View.VISIBLE
+        resultCard.addView(label("✓  "+(platform?:uri.host.orEmpty()),18f,blue).apply{setTypeface(null,Typeface.BOLD)})
+        if(!LinkRules.allowed(value)){
+            resultCard.addView(label(t("Download from "+platform,"Descargar desde "+platform,"Baixar de "+platform),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
+            resultCard.addView(label(t("Direct download unavailable. Use the original site's download option if offered.","Descarga directa no disponible. Usa la opción de descarga del sitio si está disponible.","Download direto indisponível. Use a opção de download do site, se disponível."),14f))
+            resultCard.addView(button(t("Open "+platform,"Abrir "+platform,"Abrir "+platform)){
+                runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{toast(t("Cannot open link","No se pudo abrir el enlace","Não foi possível abrir o link"))}
+            })
+            space(resultCard,8)
+            resultCard.addView(chip(t("Open saved video","Abrir video guardado","Abrir vídeo salvo")){
+                switchPage(2);startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="video/*";addCategory(Intent.CATEGORY_OPENABLE)},openVideo)
+            })
+        }else{
+            resultCard.addView(label("MP4  •  "+t("Original quality","Calidad original","Qualidade original"),20f,ink).apply{setTypeface(null,Typeface.BOLD)})
+            val permission=CheckBox(this).apply{text=t("I have permission to save this video","Tengo autorización para guardar este video","Tenho autorização para salvar este vídeo")}
+            resultCard.addView(permission)
+            val download=button(t("↓  Download MP4","↓  Descargar MP4","↓  Baixar MP4")){enqueue(uri)}
+            download.isEnabled=false;download.alpha=.5f
+            permission.setOnCheckedChangeListener{_,checked->download.isEnabled=checked;download.alpha=if(checked)1f else .5f}
+            resultCard.addView(download)
         }
-        val detail=panel()
-        detail.addView(label("MP4  •  "+t("Original quality","Calidad original","Qualidade original"),18f,blue).apply{setTypeface(null,Typeface.BOLD)})
-        detail.addView(label(uri.host.orEmpty(),14f))
-        detail.addView(label(t("Save only if you have permission. The actual file size and progress appear after starting.","Guarda solo si tienes autorización. El tamaño real y el progreso aparecen al iniciar.","Salve apenas se tiver autorização. O tamanho real e o progresso aparecem após iniciar."),14f))
-        AlertDialog.Builder(this).setTitle(t("Download video","Descargar video","Baixar vídeo")).setView(detail).setNegativeButton(android.R.string.cancel,null).setPositiveButton(t("Download","Descargar","Baixar")){_,_->enqueue(uri)}.show()
+        resultCard.post{resultCard.requestRectangleOnScreen(android.graphics.Rect(0,0,resultCard.width,resultCard.height),false)}
     }
     private fun enqueue(uri:Uri){
         try{
@@ -277,6 +291,7 @@ class MainActivity : Activity() {
             if (duplicate) { toast(t("Already in your downloads","Ya está en tus descargas","Já está nos seus downloads")); return }
             ids.add(manager.enqueue(req));persist();refresh()
             link.text.clear()
+            resultCard.visibility=View.GONE
             switchPage(1)
             toast(t("Download started","Descarga iniciada","Download iniciado"))
         }catch(e:Exception){toast(t("Could not start download","No se pudo iniciar la descarga","Não foi possível iniciar o download"))}
