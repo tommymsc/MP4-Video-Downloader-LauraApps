@@ -290,9 +290,47 @@ class MainActivity : Activity() {
         return Regex("""https://[^\s<>"']+""",RegexOption.IGNORE_CASE).findAll(value).take(50)
             .map{it.value.trimEnd('.',',',';',')',']','}')}.firstOrNull{safeWebUrl(it)}
     }
+    private fun probePublicMp4(value:String):String? {
+        var current=value
+        repeat(8) {
+            if(!safeWebUrl(current)) return null
+            val probe=java.net.URL(current).openConnection() as java.net.HttpURLConnection
+            try {
+                probe.instanceFollowRedirects=false
+                probe.connectTimeout=5000
+                probe.readTimeout=5000
+                probe.setRequestProperty("Range","bytes=0-63")
+                val status=probe.responseCode
+                if(status in 300..399){
+                    val location=probe.getHeaderField("Location") ?: return null
+                    current=java.net.URI(current).resolve(location).toString()
+                } else {
+                    if(status !in 200..299) return null
+                    return if(isMp4Response(probe)) current else null
+                }
+            } finally { probe.disconnect() }
+        }
+        return null
+    }
+    private fun isMp4Response(connection:java.net.HttpURLConnection):Boolean {
+        val mime=connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+        if(mime=="video/mp4") return true
+        if(mime!="application/octet-stream" && mime!="binary/octet-stream") return false
+        val bytes=ByteArray(12)
+        val count=connection.inputStream.use { input ->
+            var offset=0
+            while(offset<bytes.size){
+                val n=input.read(bytes,offset,bytes.size-offset)
+                if(n<=0) break
+                offset+=n
+            }
+            offset
+        }
+        return count>=12 && String(bytes,4,4,Charsets.US_ASCII)=="ftyp"
+    }
     private fun resolvePublicVideo(value:String):String? {
         var current=value
-        repeat(6) {
+        repeat(8) {
             if(!safeWebUrl(current)) return null
             val connection=java.net.URL(current).openConnection() as java.net.HttpURLConnection
             try {
@@ -306,7 +344,7 @@ class MainActivity : Activity() {
                     current=java.net.URI(current).resolve(location).toString()
                 } else {
                     if(status !in 200..299) return null
-                    if(connection.contentType.orEmpty().startsWith("video/mp4",true) && safeWebUrl(current)) return current
+                    if(isMp4Response(connection)) return current
                     if(!connection.contentType.orEmpty().contains("text/html",true)) return null
                     val html=connection.inputStream.bufferedReader().use { reader ->
                         val buffer=CharArray(262144)
@@ -337,17 +375,8 @@ class MainActivity : Activity() {
                         addCandidate(match.groupValues[1])
                     }
                     for(candidate in candidates.take(12)){
-                        val valid=runCatching{
-                            val probe=java.net.URL(candidate).openConnection() as java.net.HttpURLConnection
-                            try {
-                                probe.instanceFollowRedirects=false
-                                probe.connectTimeout=5000
-                                probe.readTimeout=5000
-                                probe.setRequestProperty("Range","bytes=0-31")
-                                probe.responseCode in 200..299 && probe.contentType.orEmpty().substringBefore(';').trim().equals("video/mp4",true)
-                            } finally { probe.disconnect() }
-                        }.getOrDefault(false)
-                        if(valid) return candidate
+                        val resolved=runCatching{probePublicMp4(candidate)}.getOrNull()
+                        if(resolved!=null) return resolved
                     }
                     return null
                 }
