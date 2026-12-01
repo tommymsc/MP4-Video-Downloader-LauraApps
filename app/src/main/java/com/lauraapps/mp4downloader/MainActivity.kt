@@ -72,13 +72,13 @@ class MainActivity : Activity() {
         val candidate=clipboardCandidate()
         suggested=candidate
         suggestion.visibility=if(candidate!=null && candidate!=dismissed) View.VISIBLE else View.GONE
-        suggestionText.text=candidate?.let{Uri.parse(it).host}.orEmpty()
+        suggestionText.text=candidate?.let{LinkRules.platform(it) ?: Uri.parse(it).host}.orEmpty()
     }
     private fun clipboardCandidate():String?=runCatching{
         val clip=(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         if(clip==null) null else (0 until minOf(clip.itemCount,10)).firstNotNullOfOrNull { index ->
             val item=clip.getItemAt(index)
-            LinkRules.extract(item.text?.toString() ?: item.uri?.toString().orEmpty())
+            LinkRules.recognize(item.text?.toString() ?: item.uri?.toString().orEmpty())
         }
     }.getOrNull()
     private fun useCandidate(value:String){
@@ -86,7 +86,7 @@ class MainActivity : Activity() {
     }
     private fun pasteSmart(){
         val candidate=clipboardCandidate()
-        if(candidate==null) toast(t("No compatible MP4 link in clipboard","No hay un enlace MP4 compatible en el portapapeles","Nenhum link MP4 compatível na área de transferência"))
+        if(candidate==null) toast(t("No recognized video link in clipboard","No hay un enlace de video reconocido en el portapapeles","Nenhum link de vídeo reconhecido na área de transferência"))
         else useCandidate(candidate)
     }
     private lateinit var search: EditText
@@ -168,7 +168,7 @@ class MainActivity : Activity() {
         suggestion=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL; background=rounded(Color.rgb(225,247,237));setPadding(dp(12),dp(8),dp(12),dp(8));visibility=View.GONE
         }
-        suggestion.addView(label(t("Compatible link found","Enlace compatible detectado","Link compatível detectado"),15f).apply{setTypeface(null,Typeface.BOLD)})
+        suggestion.addView(label(t("Link detected","Enlace detectado","Link detectado"),15f).apply{setTypeface(null,Typeface.BOLD)})
         suggestionText=label("",13f);suggestion.addView(suggestionText)
         suggestion.addView(button(t("Use copied link","Usar enlace copiado","Usar link copiado")){suggested?.let{useCandidate(it)}})
         suggestion.addView(button(t("Dismiss","Omitir","Dispensar")){dismissed=suggested;suggested=null;suggestion.visibility=View.GONE})
@@ -206,7 +206,7 @@ class MainActivity : Activity() {
         playCard.addView(chip(t("My saved videos","Mis videos guardados","Meus vídeos salvos")){switchPage(1)})
         player.addView(playCard)
         settings.addView(chip(t("Help & privacy","Ayuda y privacidad","Ajuda e privacidade")){showHelp()})
-        settings.addView(label("MP4 Video Downloader & Player  1.2.0",12f))
+        settings.addView(label("MP4 Video Downloader & Player  1.2.1",12f))
         downloads.addView(label(t("My downloads","Mis descargas","Meus downloads"),22f,ink).apply{setTypeface(null,Typeface.BOLD)})
         downloads.addView(label(t("Live progress • Stored on this device","Progreso en vivo • Archivos en este dispositivo","Progresso ao vivo • Arquivos neste dispositivo"),12f))
         val tabs=Spinner(this)
@@ -233,17 +233,28 @@ class MainActivity : Activity() {
         if(intent.action==Intent.ACTION_SEND)acceptShared(intent)
     }
     private fun acceptShared(intent:Intent){
-        val candidate=LinkRules.extract(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+        val candidate=LinkRules.recognize(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         if(candidate!=null){switchPage(0);useCandidate(candidate)}
-        else toast(t("Shared link is not a supported MP4","El enlace compartido no es un MP4 compatible","O link compartilhado não é um MP4 compatível"))
+        else toast(t("Shared link is not recognized","El enlace compartido no se reconoce","O link compartilhado não foi reconhecido"))
     }
     private fun showHelp(){
         AlertDialog.Builder(this).setTitle(t("Supported links","Enlaces compatibles","Links compatíveis"))
-            .setMessage(t("Direct authorized HTTPS MP4 files only. No account or server uploads. Export important videos before uninstalling. YouTube and restricted streams are not supported.","Solo archivos MP4 directos HTTPS autorizados. Sin cuenta ni envío a servidores propios. Exporta los videos importantes antes de desinstalar. YouTube y transmisiones restringidas no son compatibles.","Somente arquivos MP4 HTTPS diretos autorizados. Sem conta ou envio ao servidor próprio. Exporte vídeos importantes antes de desinstalar. YouTube e transmissões restritas não são compatíveis."))
+            .setMessage(t("Recognizes Pinterest, TikTok, Instagram, Facebook, X, WhatsApp and other platform links. Downloads direct authorized HTTPS MP4 files only. No account or server uploads. Export important videos before uninstalling. YouTube and restricted streams are not supported.","Reconoce enlaces de Pinterest, TikTok, Instagram, Facebook, X, WhatsApp y otras plataformas. Descarga solo archivos MP4 directos HTTPS autorizados. Sin cuenta ni envío a servidores propios. Exporta los videos importantes antes de desinstalar. YouTube y transmisiones restringidas no son compatibles.","Reconhece links do Pinterest, TikTok, Instagram, Facebook, X, WhatsApp e outras plataformas. Baixa apenas arquivos MP4 HTTPS diretos autorizados. Sem conta ou envio ao servidor próprio. Exporte vídeos importantes antes de desinstalar. YouTube e transmissões restritas não são compatíveis."))
             .setPositiveButton(android.R.string.ok,null).show()
     }
     private fun confirmDownload(){
-        val uri=Uri.parse(link.text.toString().trim())
+        val value=LinkRules.recognize(link.text.toString()) ?: link.text.toString().trim()
+        val uri=Uri.parse(value)
+        val platform=LinkRules.platform(value)
+        if(!LinkRules.allowed(value) && platform!=null){
+            AlertDialog.Builder(this).setTitle(platform+" • "+t("Link detected","Enlace detectado","Link detectado"))
+                .setMessage(t("This is a post, not a direct MP4 file. Open the original platform and use its official download option if available, then play the saved video here.","Es una publicación, no un archivo MP4 directo. Abre la plataforma original y usa su opción oficial de descarga si está disponible. Después reproduce el video guardado aquí.","É uma publicação, não um arquivo MP4 direto. Abra a plataforma original e use a opção oficial de download, se disponível. Depois reproduza o vídeo salvo aqui."))
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(t("Open original","Abrir original","Abrir original")){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,uri))}.onFailure{toast(t("Cannot open link","No se pudo abrir el enlace","Não foi possível abrir o link"))}}
+                .setNeutralButton(t("Open saved video","Abrir video guardado","Abrir vídeo salvo")){_,_->switchPage(2);startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="video/*";addCategory(Intent.CATEGORY_OPENABLE)},openVideo)}
+                .show()
+            return
+        }
         if(!LinkRules.allowed(uri.toString())){
             toast(t("Use an authorized direct HTTPS MP4 link.","Usa un enlace HTTPS directo a un MP4 autorizado.","Use um link HTTPS direto para MP4 autorizado."));return
         }
